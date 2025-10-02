@@ -1,12 +1,12 @@
 import argparse
-from langchain.vectorstores.chroma import Chroma
+from langchain_chroma import Chroma
 from langchain.prompts import ChatPromptTemplate
-from langchain_community.llms.ollama import Ollama
-
+import ollama
 from get_embedding_function import get_embedding_function
 
 CHROMA_PATH = "chroma"
 
+# {context} are chunks that best match the query, {question} is the query question
 PROMPT_TEMPLATE = """
 Answer the question based only on the following context:
 
@@ -21,28 +21,36 @@ Answer the question based on the above context: {question}
 def main():
     # Create CLI.
     parser = argparse.ArgumentParser()
-    parser.add_argument("query_text", type=str, help="The query text.")
+    parser.add_argument("query_text", type=str, help = "The Query text")
     args = parser.parse_args()
     query_text = args.query_text
+    
     query_rag(query_text)
 
-
+# 
 def query_rag(query_text: str):
     # Prepare the DB.
     embedding_function = get_embedding_function()
     db = Chroma(persist_directory=CHROMA_PATH, embedding_function=embedding_function)
 
-    # Search the DB.
+    # Search the DB for relevant context
     results = db.similarity_search_with_score(query_text, k=5)
+    # print(results[0])
 
-    context_text = "\n\n---\n\n".join([doc.page_content for doc, _score in results])
+    # Build the context string from retrieved docs
+    context_text = "\n\n---Context Reference Text---\n\n".join([doc.page_content for doc, _score in results])    # list comprehension python
     prompt_template = ChatPromptTemplate.from_template(PROMPT_TEMPLATE)
     prompt = prompt_template.format(context=context_text, question=query_text)
-    # print(prompt)
+    print(prompt)
 
-    model = Ollama(model="mistral")
-    response_text = model.invoke(prompt)
+    # Ollama chat completion
+    response = ollama.chat(
+        model="mistral:latest",
+        messages=[{"role": "user", "content": prompt}]
+    )
+    response_text = response["message"]["content"]
 
+    # Collect Sauces
     sources = [doc.metadata.get("id", None) for doc, _score in results]
     formatted_response = f"Response: {response_text}\nSources: {sources}"
     print(formatted_response)
