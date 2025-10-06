@@ -6,6 +6,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain.schema.document import Document
 from get_embedding_function import get_embedding_function
 from langchain_chroma import Chroma
+# Pamdas dataframe stuff
 import pandas as pd 
 
 
@@ -16,14 +17,14 @@ DATA_PATH = "./data"                    # reference file path
 def main():
     # Check if the database should be cleared (using the --reset flag).
     parser = argparse.ArgumentParser()
-    parser.add_argument("r", "--reset", action="store_true", help="Reset the database.")
+    parser.add_argument("--reset", action="store_true", help="Reset the database.")
     args = parser.parse_args()
     if args.reset:
         print("Clearing Database")
         clear_database()
 
     # Create (or update) the data store.
-    documents = load_documents()
+    documents = load_csv_documents()
     chunks = split_documents(documents)
     add_to_chroma(chunks)
 
@@ -34,54 +35,71 @@ def load_documents():
 
 # Load csv document from data folder
 def load_csv_documents():
-    # Define file names
-    comment_file = os.path.join(DATA_PATH, "rejected_pr_comments.csv")
-    reviews_file = os.path.join(DATA_PATH, "rejected_pr_reviews.csv")
+    # Basic
+    pr_df = pd.read_parquet("hf://datasets/hao-li/AIDev/pull_request.parquet")
+
+    # Comments and reviews
+    pr_comments_df = pd.read_parquet("hf://datasets/hao-li/AIDev/pr_comments.parquet")
+    pr_reviews_df = pd.read_parquet("hf://datasets/hao-li/AIDev/pr_reviews.parquet")
+
+    # Events
+    pr_timeline_df = pd.read_parquet("hf://datasets/hao-li/AIDev/pr_timeline.parquet")
+    
+    # Step 1: Filter for PRs submitted by an LLM Agent
+    agent_prs = pr_df[pr_df['agent'].notnull()] #.sort_values(by='agent')
+
+    # Step 2: Filter PRs that were rejected (not merged)
+    rejected_prs = agent_prs[agent_prs['merged_at'].isnull()]
+    
+    # Get the IDs of rejected pull requests
+    rejected_ids = rejected_prs['id']
+
+    # Filter related tables using pr_id
+    rejected_comments = pr_comments_df[pr_comments_df['pr_id'].isin(rejected_ids)]
+    rejected_reviews = pr_reviews_df[pr_reviews_df['pr_id'].isin(rejected_ids)]
+    rejected_timeline = pr_timeline_df[pr_timeline_df['pr_id'].isin(rejected_ids)]
     
     documents = []
     
-    # Process PR comments datasets
-    if os.path.exists(comment_file):
-        print("Loading {comment_file}...")
-        comment_df = pd.read_csv(comment_file)
-        
-        # filter non null comments
-        valid_comment_df = comment_df[comment_df['body'].notna()]
     
-        # Turn them into Document
-        for index, row in valid_comment_df:
-            doc = Document(
-                page_content = str(row['body']),
-                metadata=
-                {
-                    "source": "pr_comments",
-                    "pr_id": row['pr_id'],
-                    "user_id": row['user_id']
-                }
-            )
-            documents.append(doc)
+    # Process PR comments datasets
+    print("Loading {comment_file}...")
+    
+    # filter non null comments
+    valid_comment_df = rejected_comments[rejected_comments['body'].notna()]
+
+    # Turn them into Document
+    for index, row in valid_comment_df.iterrows():
+        doc = Document(
+            page_content = str(row['body']),
+            metadata=
+            {
+                "source": "pr_comments",
+                "pr_id": row['pr_id'],
+                "user_id": row['user_id']
+            }
+        )
+        documents.append(doc)
             
     # Process PR reviews datasets
-    if os.path.exists(reviews_file):
-        print("Loading {reviews_file}...")
-        review_df = pd.read_csv(reviews_file)
-        
-        # filter non null review
-        valid_review_df = review_df[review_df['body'].notna()]
+    print("Loading {reviews_file}...")
     
-        # Turn them into Document
-        for index, row in valid_review_df:
-            doc = Document(
-                page_content = str(row['body']),
-                metadata=
-                {
-                    "source": "pr_reviews",
-                    "pr_id": row['pr_id'],
-                    "user_id": row['user_id'],
-                    "state": row['state']
-                }
-            )
-            documents.append(doc)
+    # filter non null review
+    valid_review_df = rejected_reviews[rejected_reviews['body'].notna()]
+
+    # Turn them into Document
+    for index, row in valid_review_df.iterrows():
+        doc = Document(
+            page_content = str(row['body']),
+            metadata=
+            {
+                "source": "pr_reviews",
+                "pr_id": row['pr_id'],
+                "user": row['user'],
+                "state": row['state']
+            }
+        )
+        documents.append(doc)
     
     # return the documents list
     print(f"Total documents created: {len(documents)}")
