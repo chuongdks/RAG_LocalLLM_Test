@@ -6,10 +6,11 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain.schema.document import Document
 from get_embedding_function import get_embedding_function
 from langchain_chroma import Chroma
+import pandas as pd 
 
 
-CHROMA_PATH = "./chroma"
-DATA_PATH = "./data"
+CHROMA_PATH = "./chroma_ai_datasets"    # Persist path of Chroma DB
+DATA_PATH = "./data"                    # reference file path
 
 
 def main():
@@ -31,6 +32,63 @@ def load_documents():
     document_loader = PyPDFDirectoryLoader(DATA_PATH)
     return document_loader.load()
 
+# Load csv document from data folder
+def load_csv_documents():
+    # Define file names
+    comment_file = os.path.join(DATA_PATH, "rejected_pr_comments.csv")
+    reviews_file = os.path.join(DATA_PATH, "rejected_pr_reviews.csv")
+    
+    documents = []
+    
+    # Process PR comments datasets
+    if os.path.exists(comment_file):
+        print("Loading {comment_file}...")
+        comment_df = pd.read_csv(comment_file)
+        
+        # filter non null comments
+        valid_comment_df = comment_df[comment_df['body'].notna()]
+    
+        # Turn them into Document
+        for index, row in valid_comment_df:
+            doc = Document(
+                page_content = str(row['body']),
+                metadata=
+                {
+                    "source": "pr_comments",
+                    "pr_id": row['pr_id'],
+                    "user_id": row['user_id']
+                }
+            )
+            documents.append(doc)
+            
+    # Process PR reviews datasets
+    if os.path.exists(reviews_file):
+        print("Loading {reviews_file}...")
+        review_df = pd.read_csv(reviews_file)
+        
+        # filter non null review
+        valid_review_df = review_df[review_df['body'].notna()]
+    
+        # Turn them into Document
+        for index, row in valid_review_df:
+            doc = Document(
+                page_content = str(row['body']),
+                metadata=
+                {
+                    "source": "pr_reviews",
+                    "pr_id": row['pr_id'],
+                    "user_id": row['user_id'],
+                    "state": row['state']
+                }
+            )
+            documents.append(doc)
+    
+    # return the documents list
+    print(f"Total documents created: {len(documents)}")
+    return documents
+
+    
+    
 # Splitting the document
 def split_documents(documents: list[Document]):
     text_splitter = RecursiveCharacterTextSplitter(
@@ -48,15 +106,15 @@ def add_to_chroma(chunks: list[Document]):
         persist_directory=CHROMA_PATH, embedding_function=get_embedding_function()
     )
 
-    # Calculate Page IDs.
-    chunks_with_ids = calculate_chunk_ids(chunks)
+    # Calculate Page IDs. REPLACE WITH calculate_chunk_ids() or calculate_chunk_ids_csv()
+    chunks_with_ids = calculate_chunk_ids_csv(chunks)
 
     # Add or Update the documents by checking if chunk has ID
     existing_items = db.get(include=[])  # IDs are always included by default
-    existing_ids = set(existing_items["ids"])   # use sets cuz we only need to check if a chunk id exist or not
+    existing_ids = set(existing_items["ids"])   # use sets to check if item is inside a set is faster
     print(f"Number of existing documents in DB: {len(existing_ids)}")
 
-    # Only add documents that don't exist in the DB
+    # Only add documents that don't exist in the DB or first timer
     new_chunks = []
     for chunk in chunks_with_ids:
         if chunk.metadata["id"] not in existing_ids:
@@ -95,7 +153,32 @@ def calculate_chunk_ids(chunks):
 
     return chunks
 
+# Create IDs for csv like 
+def calculate_chunk_ids_csv(chunks):
+    last_doc_id = None
+    current_chunk_index = 0
 
+    for chunk in chunks:
+        source = chunk.metadata.get("source")   # Source is pr_comments or pr_reviews
+        pr_id  = chunk.metadata.get("pr_id ")   #  pr_id replace pages      
+        current_doc_id = f"{source}:{pr_id}"
+
+        # If the page ID is the same as the last one, increment the index.
+        if current_doc_id == last_doc_id:
+            current_chunk_index += 1
+        else:
+            current_chunk_index = 0
+
+        # Final chunk ID.
+        chunk_id = f"{current_doc_id}:{current_chunk_index}"
+        last_doc_id = current_doc_id
+
+        # Add it to the page meta-data.
+        chunk.metadata["id"] = chunk_id
+
+    return chunks
+
+# clear chroma database
 def clear_database():
     if os.path.exists(CHROMA_PATH):
         shutil.rmtree(CHROMA_PATH)

@@ -38,7 +38,7 @@ def query_rag(query_text: str):
     # print(results[0])
 
     # Build the context string from retrieved docs
-    context_text = "\n\n---Context Reference Text---\n\n".join([doc.page_content for doc, _score in results])    # list comprehension python
+    context_text = "\n\n---Context Reference Text---\n\n".join([doc.page_content for doc, _score in results])    # list comprehension python (https://python.langchain.com/api_reference/chroma/vectorstores/langchain_chroma.vectorstores.Chroma.html#chroma)
     prompt_template = ChatPromptTemplate.from_template(PROMPT_TEMPLATE)
     prompt = prompt_template.format(context=context_text, question=query_text)
     print(prompt)
